@@ -1,7 +1,7 @@
 {
   "name": "id-lang",
   "displayName": "id language",
-  "description": "Syntax highlighting and linting for the id language (compiled by idc.py).",
+  "description": "Syntax highlighting and linting for the id language (checked by bin/idc).",
   "version": "0.1.0",
   "publisher": "id-lang",
   "license": "MIT",
@@ -49,12 +49,7 @@
         "id.idcPath": {
           "type": "string",
           "default": "",
-          "markdownDescription": "Path to `idc.py`. If empty, the extension searches upward from the edited file for a file named `idc.py`."
-        },
-        "id.pythonPath": {
-          "type": "string",
-          "default": "python3",
-          "description": "Python interpreter used to run idc.py."
+          "markdownDescription": "Path to `bin/idc`. If empty, the extension searches upward from the edited file for `bin/idc` or `idc/bin/idc`."
         },
         "id.lint.scope": {
           "type": "string",
@@ -67,7 +62,7 @@
             "Compile only the edited file. Fewer false positives for stand-alone files; may flag valid cross-file references."
           ],
           "default": "directory",
-          "description": "What idc.py compiles when linting."
+          "description": "What bin/idc checks when linting."
         },
         "id.lint.run": {
           "type": "string",

@@ -1,13 +1,13 @@
 # id language — VS Code extension
 
-Syntax highlighting and linting for the `id` language (compiled by `idc.py`).
+Syntax highlighting and linting for the `id` language (checked by `bin/idc`).
 
 - **Coloring** — a TextMate grammar for comments, keywords (`if else while
   return`, `export import`), types (`int float string void`), the builtins
   (`print input read_all len charat chr to_int push pop put flush getkey
   sleep_ms ticks`), strings with escapes, numbers, function names, and
   operators.
-- **Linting** — runs `idc.py` in the background and turns its
+- **Linting** — runs `bin/idc --check` in the background and turns its
   `file:line: error|warning: …` output into editor diagnostics (red/yellow
   squiggles), updating as you type.
 
@@ -24,26 +24,23 @@ code --install-extension id-lang-0.1.0.vsix
 ```
 
 Open any `.id` file and you get coloring immediately; linting starts once
-`idc.py` is found.
+`bin/idc` is found.
 
-## How linting finds `idc.py`
+## How linting finds `bin/idc`
 
-By default the extension searches upward from the edited file for a file named
-`idc.py` (so it just works inside this repo). Override it with the `id.idcPath`
-setting. It lints by invoking `idc.py <target> --emit-c <tempfile>`, which runs
-the full front end and semantic checks (action limit, function-per-file limit,
-name/type consistency, export/import access, type checking) but stops before
-calling the C compiler.
-
-Because `idc` halts at the first error, linting surfaces one error at a time
-(plus any warnings); fix it and the next appears.
+By default the extension searches upward from the edited file for `bin/idc` or
+`idc/bin/idc` (so it just works inside this repo). Override it with the
+`id.idcPath` setting. It lints by invoking `bin/idc <target> --check`, which
+runs the rules only (action limit, function-per-file limit, name/type
+consistency, export/import access, type checking, uniqueness) and builds
+nothing. It needs idstd, which `bin/idc` finds through `$IDSTD_HOME` or a
+sibling `idstd/` checkout.
 
 ## Settings
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `id.idcPath` | `""` | Path to `idc.py`. Empty = search upward from the file. |
-| `id.pythonPath` | `python3` | Interpreter used to run `idc.py`. |
+| `id.idcPath` | `""` | Path to `bin/idc`. Empty = search upward from the file. |
 | `id.lint.scope` | `directory` | `directory` compiles the file's whole folder as one program (catches cross-file and import errors, matching how `id` programs are built); `file` compiles just the open file. |
 | `id.lint.run` | `onType` | `onType`, `onSave`, or `off`. |
 | `id.lint.debounce` | `400` | Milliseconds idle before linting while typing. |

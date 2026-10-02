@@ -1,4 +1,4 @@
-// id language support for VS Code: linting by running idc.py and turning its
+// id language support for VS Code: linting by running bin/idc --check and turning its
 // `file:line: error|warning: message` output into diagnostics. (Syntax
 // highlighting is declarative -- see syntaxes/id.tmLanguage.json.)
 
@@ -6,7 +6,6 @@ const vscode = require("vscode");
 const cp = require("child_process");
 const path = require("path");
 const fs = require("fs");
-const os = require("os");
 
 let diagnostics;
 const timers = new Map();   // document uri string -> debounce timer
@@ -97,7 +96,7 @@ function hasIdFiles(dir) {
 
 function isBoundary(dir) {
   return (
-    fs.existsSync(path.join(dir, "idc.py")) ||
+    fs.existsSync(path.join(dir, "bin", "idc")) ||
     fs.existsSync(path.join(dir, ".git"))
   );
 }
@@ -119,8 +118,8 @@ function findProjectRoot(filePath) {
   return dir;
 }
 
-// Locate idc.py: the configured path, or the nearest one walking up from the
-// edited file.
+// Locate bin/idc: the configured path, or the nearest one walking up from the
+// edited file (checking each directory's own bin/idc, then its idc/bin/idc).
 function findIdc(filePath) {
   const configured = (cfg().get("idcPath") || "").trim();
   if (configured) {
@@ -128,8 +127,10 @@ function findIdc(filePath) {
   }
   let dir = path.dirname(filePath);
   for (let i = 0; i < 64; i++) {
-    const candidate = path.join(dir, "idc.py");
-    if (fs.existsSync(candidate)) return candidate;
+    for (const rel of [["bin", "idc"], ["idc", "bin", "idc"]]) {
+      const candidate = path.join(dir, ...rel);
+      if (fs.existsSync(candidate)) return candidate;
+    }
     const parent = path.dirname(dir);
     if (parent === dir) break;
     dir = parent;
@@ -141,28 +142,16 @@ function lint(doc) {
   const filePath = doc.uri.fsPath;
   const idc = findIdc(filePath);
   if (!idc) {
-    return; // no idc.py found and none configured -- silently skip
+    return; // no bin/idc found and none configured -- silently skip
   }
   const scope = cfg().get("lint.scope") || "directory";
   const target =
     scope === "file" ? filePath : findProjectRoot(filePath);
-  const python = cfg().get("pythonPath") || "python3";
-  const tmpC = path.join(
-    os.tmpdir(),
-    "idlint-" + process.pid + "-" + Date.now() + ".c"
-  );
-
-  const args = [idc, target, "--emit-c", tmpC];
   cp.execFile(
-    python,
-    args,
-    { cwd: path.dirname(idc), timeout: 15000 },
+    idc,
+    [target, "--check"],
+    { cwd: path.dirname(path.dirname(idc)), timeout: 15000 },
     (err, stdout, stderr) => {
-      try {
-        fs.unlinkSync(tmpC);
-      } catch (e) {
-        /* ignore */
-      }
       publish(parseDiagnostics(stderr || ""), target, scope);
     }
   );
