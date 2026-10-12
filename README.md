@@ -4,7 +4,7 @@ Syntax highlighting and linting for the `id` language (checked by `bin/idc`).
 
 - **Coloring** — a TextMate grammar for comments, keywords (`if else while
   return`, `export import`), types (`int float string void`), the builtins
-  (`print input read_all len charat chr to_int push pop put flush getkey
+  (`print input read_all len character_code_at chr to_int push pop put flush getkey
   sleep_ms ticks`), strings with escapes, numbers, function names, and
   operators.
 - **Linting** — runs `bin/idc --check` in the background and turns its
