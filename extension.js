@@ -44,8 +44,189 @@ function activate(context) {
     })
   );
 
+  context.subscriptions.push(
+    vscode.languages.registerDefinitionProvider("id", { provideDefinition })
+  );
+  context.subscriptions.push(
+    vscode.languages.registerReferenceProvider("id", { provideReferences })
+  );
+  context.subscriptions.push(
+    vscode.languages.registerDocumentSymbolProvider("id", {
+      provideDocumentSymbols,
+    })
+  );
+
   // lint anything already open
   vscode.workspace.textDocuments.forEach((doc) => maybeLint(doc, true));
+}
+
+const WORD = /[A-Za-z_][A-Za-z0-9_]*/;
+const FUNCTION_LINE = /^(?:pure |native )?([A-Za-z_][A-Za-z0-9_]*)\(/;
+const STRUCT_LINE = /^struct ([A-Za-z_][A-Za-z0-9_]*)/;
+const GLOBAL_LINE = /^[a-z]+(?:\[\])* ([A-Za-z_][A-Za-z0-9_]*)\s*=/;
+const NOT_FUNCTIONS = new Set(["given", "then", "import", "if", "while", "return", "chain"]);
+
+// The project a file belongs to: the nearest directory above it holding a
+// conf.id, which is the root idc reads; the file's own directory without one.
+function confRoot(filePath) {
+  let dir = path.dirname(filePath);
+  for (let i = 0; i < 64; i++) {
+    if (fs.existsSync(path.join(dir, "conf.id"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir || isBoundary(dir)) break;
+    dir = parent;
+  }
+  return path.dirname(filePath);
+}
+
+// The standard library bin/idc would compile against, in the order bin/idc
+// looks for it: $IDSTD_HOME, then an idstd beside or above the compiler.
+function stdlibRoot(idc) {
+  if (process.env.IDSTD_HOME && fs.existsSync(process.env.IDSTD_HOME)) {
+    return process.env.IDSTD_HOME;
+  }
+  const root = path.dirname(path.dirname(idc));
+  for (const rel of [["..", "idstd"], ["..", "..", "idstd"]]) {
+    const candidate = path.resolve(root, ...rel);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+// Every top-level name a file defines: functions, natives, structs and
+// module-level values, each with its 0-based line.
+function definitionsIn(text) {
+  const out = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let m = FUNCTION_LINE.exec(line);
+    if (m && !NOT_FUNCTIONS.has(m[1])) {
+      out.push({ name: m[1], line: i, kind: vscode.SymbolKind.Function, text: line });
+      continue;
+    }
+    m = STRUCT_LINE.exec(line);
+    if (m) {
+      out.push({ name: m[1], line: i, kind: vscode.SymbolKind.Struct, text: line });
+      continue;
+    }
+    m = GLOBAL_LINE.exec(line);
+    if (m) {
+      out.push({ name: m[1], line: i, kind: vscode.SymbolKind.Variable, text: line });
+    }
+  }
+  return out;
+}
+
+function readText(file) {
+  const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === file);
+  if (open) return open.getText();
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return "";
+  }
+}
+
+function wordAt(doc, position) {
+  const range = doc.getWordRangeAtPosition(position, WORD);
+  return range ? doc.getText(range) : null;
+}
+
+// Asks bin/idc where a function is (idc --where NAME ROOT searches the project
+// and idstd), and falls back to scanning both trees for a struct or a
+// module-level value of that name.
+function provideDefinition(doc, position) {
+  const name = wordAt(doc, position);
+  if (!name) return null;
+  const idc = findIdc(doc.uri.fsPath);
+  const root = confRoot(doc.uri.fsPath);
+  return new Promise((resolve) => {
+    if (!idc) return resolve(scanDefinition(name, [root]));
+    const cwd = path.dirname(path.dirname(idc));
+    cp.execFile(
+      idc,
+      ["--where", name, root],
+      { cwd, timeout: 5000 },
+      (err, stdout) => {
+        const found = [];
+        for (const raw of (stdout || "").split(/\r?\n/)) {
+          const m = /^(.*?):(\d+):/.exec(raw);
+          if (!m) continue;
+          const file = path.resolve(cwd, m[1]);
+          const line = Math.max(0, parseInt(m[2], 10) - 1);
+          found.push(new vscode.Location(vscode.Uri.file(file), new vscode.Position(line, 0)));
+        }
+        if (found.length) return resolve(found);
+        const roots = [root];
+        const std = stdlibRoot(idc);
+        if (std) roots.push(std);
+        resolve(scanDefinition(name, roots));
+      }
+    );
+  });
+}
+
+function scanDefinition(name, roots) {
+  const found = [];
+  for (const root of roots) {
+    for (const file of idFilesIn(root)) {
+      for (const d of definitionsIn(readText(file))) {
+        if (d.name === name) {
+          found.push(new vscode.Location(vscode.Uri.file(file), new vscode.Position(d.line, 0)));
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// Every whole-word use of the name in the file's project, and in idstd when
+// the name is defined there.
+function provideReferences(doc, position, context) {
+  const name = wordAt(doc, position);
+  if (!name) return [];
+  const roots = [confRoot(doc.uri.fsPath)];
+  const idc = findIdc(doc.uri.fsPath);
+  const std = idc ? stdlibRoot(idc) : null;
+  if (std && !roots[0].startsWith(std) && scanDefinition(name, [std]).length) {
+    roots.push(std);
+  }
+  const re = new RegExp("\\b" + name + "\\b", "g");
+  const out = [];
+  for (const root of roots) {
+    for (const file of idFilesIn(root)) {
+      const lines = readText(file).split(/\r?\n/);
+      for (let i = 0; i < lines.length; i++) {
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(lines[i]))) {
+          if (!context.includeDeclaration && definitionsIn(lines[i]).some((d) => d.name === name)) {
+            continue;
+          }
+          out.push(
+            new vscode.Location(
+              vscode.Uri.file(file),
+              new vscode.Range(i, m.index, i, m.index + name.length)
+            )
+          );
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function provideDocumentSymbols(doc) {
+  return definitionsIn(doc.getText()).map(
+    (d) =>
+      new vscode.SymbolInformation(
+        d.name,
+        d.kind,
+        "",
+        new vscode.Location(doc.uri, new vscode.Range(d.line, 0, d.line, d.text.length))
+      )
+  );
 }
 
 function cfg() {
